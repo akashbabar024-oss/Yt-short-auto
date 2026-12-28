@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -19,7 +20,7 @@ CF_API_TOKEN = clean_env("CF_API_TOKEN")
 TG_BOT_TOKEN = clean_env("TELEGRAM_BOT_TOKEN")
 TG_CHAT_ID = clean_env("TELEGRAM_CHAT_ID")
 
-VOICE = "hi-IN-MadhurNeural"
+USE_GTTS_FALLBACK = False
 
 PROMPT = """
 Create one original, spine-chilling Hindi rural/folklore horror story for a 40-50 second YouTube Short (inspired by Indian haunted village mysteries, eerie night roads, or cursed havelis).
@@ -42,7 +43,7 @@ Rules:
 """
 
 def get_gemini_models() -> list[str]:
-    preferred = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    preferred = ["gemini-3.6-flash", "gemini-3.5-flash"]
     try:
         r = requests.get(
             "https://generativelanguage.googleapis.com/v1beta/models",
@@ -59,7 +60,7 @@ def get_gemini_models() -> list[str]:
                     "generateContent" in methods
                     and "gemini" in low
                     and "flash" in low
-                    and not any(x in low for x in ["tts", "image", "audio", "embedding", "live"])
+                    and not any(x in low for x in ["tts", "image", "audio", "embedding", "live", "2.5"])
                 ):
                     found.append(name)
             found.sort(key=lambda n: ("preview" in n.lower() or "exp" in n.lower(), "lite" in n.lower(), n))
@@ -164,14 +165,79 @@ def generate_image(prompt: str, out_dir: Path, idx: int) -> Path:
 
     raise RuntimeError(f"Cloudflare image generation failed. Last error: {last_err}")
 
-async def make_tts(text: str, out_path: Path):
+async def try_edge_tts(text: str, out_path: Path) -> bool:
+    global USE_GTTS_FALLBACK
+    if USE_GTTS_FALLBACK:
+        return False
+    attempts = [
+        ("hi-IN-MadhurNeural", "-6%", "-6Hz"),
+        ("hi-IN-SwaraNeural", None, None),
+    ]
+    for voice, rate, pitch in attempts:
+        try:
+            out_path.unlink(missing_ok=True)
+            if rate and pitch:
+                comm = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+            else:
+                comm = edge_tts.Communicate(text, voice)
+            await comm.save(str(out_path))
+            if out_path.exists() and out_path.stat().st_size > 1000:
+                print(f"Voice generated via edge-tts ({voice})")
+                return True
+        except Exception as e:
+            print(f"edge-tts warning ({voice}): {e}")
+            out_path.unlink(missing_ok=True)
+    USE_GTTS_FALLBACK = True
+    print("Switching to gTTS fallback for remaining scenes.")
+    return False
+
+def make_gtts_horror(text: str, out_path: Path):
     try:
-        comm = edge_tts.Communicate(text, VOICE, rate="-6%", pitch="-6Hz")
-        await comm.save(str(out_path))
+        from gtts import gTTS
+    except ImportError:
+        print("Installing gTTS fallback...")
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", "gTTS"],
+            check=True,
+        )
+        from gtts import gTTS
+
+    raw_mp3 = out_path.with_suffix(".raw.mp3")
+    last_err = None
+    for attempt in range(2):
+        try:
+            gTTS(text=text, lang="hi", slow=False).save(str(raw_mp3))
+            if raw_mp3.exists() and raw_mp3.stat().st_size > 1000:
+                break
+        except Exception as e:
+            last_err = e
+            print(f"gTTS retry {attempt + 1}/2 failed: {e}")
+    else:
+        raise RuntimeError(f"gTTS fallback failed: {last_err}")
+
+    af = "aresample=44100,asetrate=38808,aresample=44100,atempo=1.05,lowpass=f=7000"
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(raw_mp3),
+                "-af", af,
+                "-c:a", "libmp3lame", "-b:a", "128k", "-ar", "44100", "-ac", "1",
+                str(out_path),
+            ],
+            check=True,
+        )
     except Exception as e:
-        print(f"TTS tuned retry fallback: {e}")
-        comm = edge_tts.Communicate(text, VOICE)
-        await comm.save(str(out_path))
+        print(f"Horror audio filter skipped, using raw gTTS: {e}")
+        out_path.write_bytes(raw_mp3.read_bytes())
+    finally:
+        raw_mp3.unlink(missing_ok=True)
+
+def make_tts(text: str, out_path: Path):
+    ok = asyncio.run(try_edge_tts(text, out_path))
+    if not ok:
+        make_gtts_horror(text, out_path)
+        print("Voice generated via gTTS horror fallback")
 
 def get_duration(audio_path: Path) -> float:
     out = subprocess.check_output(
@@ -258,7 +324,7 @@ def main():
             print(f"Step 2/4: Scene {i + 1}/{len(scenes)} (image + voice)...")
             img = generate_image(scene["image_prompt"], work, i)
             aud = work / f"scene_{i}.mp3"
-            asyncio.run(make_tts(scene["narration_hi"], aud))
+            make_tts(scene["narration_hi"], aud)
             clip = work / f"clip_{i}.mp4"
             render_scene(img, aud, clip)
             clips.append(clip)
