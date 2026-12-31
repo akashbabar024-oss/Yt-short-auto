@@ -1,0 +1,27 @@
+{
+  "aspect_ratio": "16:9",
+  "style_prompt": "dark 3D stop-motion claymation horror, handcrafted clay texture, eerie large expressive eyes, warm flickering candlelight contrasted with cold moonlight, heavy shadows, cinematic",
+  "bgm_file": "bgm.mp3",
+  "scenes": [
+    {
+      "id": 1,
+      "speaker": "narrator",
+      "text": "नमक चखो। मुनीम जी, ये मांस किसका है?",
+      "subtitle": "Namak chakho. Muneem ji, ye MAANS kiska hai?",
+      "sub_color": "white",
+      "image_prompt": "scared Indian village cook in tattered kurta holding a brass ladle near a steaming cauldron in a dark mansion kitchen",
+      "motion_prompt": "cook slowly turns his head in fear, steam rising from cauldron, flickering firelight, slow camera push-in",
+      "lipsync": true
+    },
+    {
+      "id": 2,
+      "speaker": "villain",
+      "text": "पहले दिन क्या शर्त हुई थी? यह सवाल नहीं पूछना।",
+      "subtitle": "Pehle din kya shart hui thi? Ye sawal NAHI puchna.",
+      "sub_color": "blue",
+      "image_prompt": "creepy tall thin man in black coat and white gloves standing in shadows, sinister smile, dark mansion hallway",
+      "motion_prompt": "tall man walks slowly forward towards camera, coat swaying, eerie shadows moving",
+      "lipsync": true
+    }
+  ]
+}
